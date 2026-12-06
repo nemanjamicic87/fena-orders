@@ -1,0 +1,19 @@
+name: fena-orders-test
+services:
+  test-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fena
+      POSTGRES_PASSWORD: fena_local
+      POSTGRES_DB: fena_test
+    ports:
+      - '127.0.0.1:5434:5432'
+    volumes:
+      - ./database:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fena -d fena_test']
+      interval: 2s
+      timeout: 3s
+      retries: 30

@@ -1,0 +1,18 @@
+import express from 'express';
+import cors from 'cors';
+import {z} from 'zod';
+import {pool,tx} from './db.js';
+import {orderInput,quote,create,pay,refund,HttpError} from './orders.js';
+const app=express();app.use(cors({origin:process.env.WEB_ORIGIN??'http://localhost:5173'}));app.use(express.json({limit:'64kb'}));
+const route=(fn:(req:express.Request,res:express.Response)=>Promise<unknown>):express.RequestHandler=>(req,res,next)=>{void fn(req,res).catch(next);};
+const id=(req:express.Request)=>z.string().uuid().parse(req.params.id);
+app.get('/api/health',route(async(_,res)=>{await pool.query('SELECT 1');res.json({status:'ok'});}));
+app.get('/api/products',route(async(_,res)=>{res.json((await pool.query('SELECT * FROM products ORDER BY id')).rows);}));
+app.post('/api/orders/quote',route(async(req,res)=>{res.json(await tx(db=>quote(db,orderInput.parse(req.body))));}));
+app.post('/api/orders',route(async(req,res)=>{res.status(201).json(await create(orderInput.parse(req.body)));}));
+app.get('/api/orders',route(async(_,res)=>{res.json((await pool.query('SELECT * FROM orders ORDER BY created_at DESC,id DESC')).rows);}));
+app.get('/api/orders/:id',route(async(req,res)=>{const orderId=id(req);const o=(await pool.query('SELECT * FROM orders WHERE id=$1',[orderId])).rows[0];if(!o)throw new HttpError(404,'Order not found');const items=(await pool.query('SELECT * FROM order_items WHERE order_id=$1 ORDER BY product_id',[orderId])).rows;res.json({...o,items});}));
+app.post('/api/orders/:id/pay',route(async(req,res)=>{res.json(await pay(id(req),z.object({successful:z.boolean()}).parse(req.body).successful));}));
+app.post('/api/orders/:id/refund',route(async(req,res)=>{res.json(await refund(id(req)));}));
+app.use((err:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{if(err instanceof HttpError){res.status(err.status).json({error:err.message});}else if(err instanceof z.ZodError){res.status(400).json({error:'Invalid input',details:err.issues});}else if(err instanceof SyntaxError){res.status(400).json({error:'Invalid JSON'});}else{console.error(err);res.status(500).json({error:'Internal server error'});}});
+app.listen(Number(process.env.PORT??3000),process.env.HOST??'127.0.0.1',()=>console.log('API listening'));
